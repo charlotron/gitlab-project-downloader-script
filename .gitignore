@@ -1,0 +1,26 @@
+# Entorno
+gitlab-project-downloader-script.env
+
+# Archivos temporales
+*.swp
+*.swo
+*.tmp
+
+# Salida o descargas temporales
+/tmp/
+*.log
+
+# Archivos de sistema
+.DS_Store
+Thumbs.db
+
+# Archivos de ejecución de bash
+*.bak
+*.old
+
+# Directorios de control de IDE/editores
+.vscode/
+.idea/
+
+# Ficheros propios de Git
+*.orig
