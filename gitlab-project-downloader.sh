@@ -4,9 +4,9 @@ shopt -s globstar nullglob
 
 # ===== Message Function =====
 message() {
-  local COLOR=$(tput setaf $1)
-  local RESET=$(tput sgr0)
-  echo -e "${COLOR}$2${RESET}" >&2
+  local COLOR_CODE=$1
+  local RESET='\033[0m'
+  echo -e "\033[38;5;${COLOR_CODE}m$2${RESET}" >&2
 }
 
 COLOR_BLUE=14
