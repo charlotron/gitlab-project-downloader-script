@@ -62,13 +62,13 @@ Check with your GitLab administrator or follow similar steps on your private ins
 1. Make sure the script has execution permissions:
 
 ```bash
-chmod +x gitlab-download-all.sh
+chmod +x gitlab-project-downloader.sh
 ```
 
 2. Run the script:
 
 ```bash
-./gitlab-download-all.sh
+./gitlab-project-downloader.sh
 ```
 
 The script will create directories and clone all accessible projects preserving namespaces, or update them if they already exist and have no uncommitted changes.

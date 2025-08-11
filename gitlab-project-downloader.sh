@@ -9,7 +9,6 @@ message() {
   echo -e "${COLOR}$2${RESET}" >&2
 }
 
-# ===== Color Definitions =====
 COLOR_BLUE=14
 COLOR_GREEN=10
 COLOR_RED=1
@@ -18,7 +17,6 @@ COLOR_DARK_GREY=8
 COLOR_YELLOW=11
 COLOR_MAGENTA=207
 
-# ===== Ignored patterns (glob syntax) =====
 IGNORED_PATTERNS=(
   ".env"
   "**/.env"
@@ -30,7 +28,6 @@ IGNORED_PATTERNS=(
   "package-lock.json"
 )
 
-# ===== Load environment =====
 message $COLOR_YELLOW "- Loading environment variables"
 if [ ! -f ~/.gitlab-project-downloader-script.env ]; then
   message $COLOR_RED "-- Error: File ~/.gitlab-project-downloader-script.env not found"
@@ -42,94 +39,76 @@ if [ ! -f ~/.gitlab-project-downloader-script.env ]; then
 fi
 source ~/.gitlab-project-downloader-script.env
 
-# Normalize base URL (remove trailing slash)
 GITLAB_BASE_URL="${GITLAB_BASE_URL%/}"
-
 BASE_URL="$GITLAB_BASE_URL/api/v4"
-
 ROOT_DIR="."
 mkdir -p "$ROOT_DIR"
 cd "$ROOT_DIR"
 
-# ===== Utility Functions =====
-
-# Detect default branch from origin
 get_default_branch() {
-  git remote show origin | awk '/HEAD branch/ {print $NF}'
-}
-
-# Check if the repository has only ignored changes
-is_repo_clean() {
-  local status_output
-  status_output=$(git status --porcelain)
-  if [ -z "$status_output" ]; then return 0; fi
-
-  local non_ignored_files=()
-  while IFS= read -r line; do
-    local filepath
-    filepath=$(echo "$line" | sed 's/^.. //')
-    if git check-ignore --quiet "$filepath"; then continue; fi
-
-    local ignore=false
-    for pattern in "${IGNORED_PATTERNS[@]}"; do
-      if [[ "$filepath" == $pattern ]]; then
-        ignore=true
-        break
-      fi
-    done
-    if [ "$ignore" = false ]; then
-      non_ignored_files+=("$filepath")
+  local branch
+  branch=$(git remote show origin 2>/dev/null | awk '/HEAD branch/ {print $NF}')
+  if [ -z "$branch" ]; then
+    if git show-ref --verify --quiet refs/heads/master; then
+      branch="master"
+    elif git show-ref --verify --quiet refs/heads/main; then
+      branch="main"
+    else
+      branch=""
     fi
-  done <<< "$status_output"
-
-  if [ "${#non_ignored_files[@]}" -eq 0 ]; then
-    return 0
-  else
-    message $COLOR_RED "---- Uncommitted non-ignored changes:"
-    for f in "${non_ignored_files[@]}"; do
-      message $COLOR_RED "     - $f"
-    done
-    return 1
   fi
+  echo "$branch"
 }
 
-# Check if the repository has any commits
+has_uncommitted_changes() {
+  [[ -n $(git status --porcelain) ]]
+}
+
 has_commits() {
-  if git rev-parse --verify HEAD >/dev/null 2>&1; then return 0; else return 1; fi
+  git rev-parse --verify HEAD >/dev/null 2>&1
 }
 
-# Update the repository (checkout default branch and pull)
 update_repo() {
-  local default_branch
-  default_branch=$(get_default_branch)
-  git fetch origin > /dev/null 2>&1
-  git checkout "$default_branch" > /dev/null 2>&1
-  local local_commit remote_commit
-  local_commit=$(git rev-parse "$default_branch")
-  remote_commit=$(git rev-parse "origin/$default_branch")
-  if [ "$local_commit" != "$remote_commit" ]; then
-    message $COLOR_GREEN "---- Pulling latest changes in $default_branch"
-    git pull origin "$default_branch" > /dev/null 2>&1
+  git fetch origin --prune
+  if ! has_commits; then
+    message $COLOR_YELLOW "---- No commits in repo, skipping checkout and pull"
+    return
+  fi
+
+  local branches_to_update
+  branches_to_update=$(git branch -r | grep -E -i 'origin/(master|main|demo)' | grep -v 'HEAD ->' | sed 's|origin/||')
+
+  for branch in $branches_to_update; do
+    if git show-ref --verify --quiet "refs/heads/$branch"; then
+      git checkout "$branch"
+      git pull origin "$branch"
+    else
+      git checkout "$branch" || git checkout -b "$branch" "origin/$branch"
+    fi
+  done
+
+  local def_branch
+  def_branch=$(get_default_branch)
+  if [ -n "$def_branch" ]; then
+    git checkout "$def_branch" > /dev/null 2>&1 || true
   fi
 }
 
-# Handle an existing repository (check if clean and update)
 handle_existing_repo() {
   local LOCAL_PATH=$1
   cd "$LOCAL_PATH"
-  if has_commits; then
-    if is_repo_clean; then
+  if has_uncommitted_changes; then
+    message $COLOR_RED "---- Skipping update: uncommitted changes in $LOCAL_PATH"
+  else
+    if has_commits; then
       update_repo
     else
-      message $COLOR_RED "---- Skipping update: uncommitted changes in $LOCAL_PATH"
+      message $COLOR_YELLOW "---- Repo $LOCAL_PATH has no commits, skipping update"
     fi
-  else
-    message $COLOR_YELLOW "---- Repository $LOCAL_PATH has no commits yet"
   fi
   cd - > /dev/null
 }
 
-# Clone or update repository
 git_clone() {
   local PROJECT_PATH_WITH_NAMESPACE=$1
   local REPO_URL=$2
@@ -139,7 +118,17 @@ git_clone() {
     mkdir -p "$(dirname "$LOCAL_PATH")"
     git clone "$REPO_URL" "$LOCAL_PATH" > /dev/null 2>&1
     cd "$LOCAL_PATH"
-    git checkout "$(get_default_branch)" > /dev/null 2>&1
+    if has_commits; then
+      local def_branch
+      def_branch=$(get_default_branch)
+      if [ -n "$def_branch" ]; then
+        git checkout "$def_branch" > /dev/null 2>&1 || true
+      else
+        message $COLOR_YELLOW "---- Warning: no default branch found for $LOCAL_PATH"
+      fi
+    else
+      message $COLOR_YELLOW "---- Cloned repo $LOCAL_PATH has no commits yet"
+    fi
     cd - > /dev/null
   else
     message $COLOR_DARK_GREY "--- Checking downloaded repo status: $LOCAL_PATH"
@@ -147,7 +136,6 @@ git_clone() {
   fi
 }
 
-# ===== Main =====
 main() {
   local PAGE=1
   local PER_PAGE=100
@@ -169,7 +157,6 @@ main() {
       local HTTPS_URL
       HTTPS_URL=$(echo "$project" | jq -r '.http_url_to_repo')
 
-      # Add credentials to repository URL
       local AUTH_REPO_URL="${HTTPS_URL/https:\/\//https:\/\/$GITLAB_USR:$GITLAB_TOKEN@}"
 
       git_clone "$PATH_WITH_NAMESPACE" "$AUTH_REPO_URL"
